@@ -1,7 +1,6 @@
 import { createOneOperation } from 'test/integration/graphql/utils/create-one-operation.util';
 import { makeGraphqlApiRequest } from 'test/integration/graphql/utils/make-graphql-api-request.util';
 import { updateOneOperationFactory } from 'test/integration/graphql/utils/update-one-operation-factory.util';
-import { updateFeatureFlag } from 'test/integration/metadata/suites/utils/update-feature-flag.util';
 import { revokeObjectRecordsPermissions } from 'test/integration/metadata/suites/object-permission/utils/revoke-object-records-permissions.util';
 import { upsertRowLevelPermissionRules } from 'test/integration/metadata/suites/row-level-permission-predicate/utils/upsert-row-level-permission-rules.util';
 import { createOneRole } from 'test/integration/metadata/suites/role/utils/create-one-role.util';
@@ -9,7 +8,6 @@ import { deleteOneRole } from 'test/integration/metadata/suites/role/utils/delet
 import { findRoleAccessGroupCompactIds } from 'test/integration/permissions/utils/find-role-access-group-compact-ids.util';
 import { getAppProviderByClassName } from 'test/integration/utils/get-app-provider-by-class-name.util';
 import {
-  FeatureFlagKey,
   RowLevelPermissionPredicateGroupLogicalOperator,
   RowLevelPermissionPredicateOperand,
 } from 'twenty-shared/types';
@@ -18,6 +16,8 @@ import { v4 } from 'uuid';
 
 import { type RecordAccessGroupComputationService } from 'src/engine/permissions/internal/access-group/services/record-access-group-computation.service';
 import { type AccessGroupSyncService } from 'src/engine/permissions/internal/access-group/services/access-group-sync.service';
+import { buildSystemAuthContext } from 'src/engine/twenty-orm/utils/build-system-auth-context.util';
+import { type WorkspaceOrmManager } from 'src/engine/twenty-orm/workspace-orm.manager';
 import { SEED_APPLE_WORKSPACE_ID } from 'src/engine/workspace-manager/dev-seeder/core/constants/seeder-workspaces.constant';
 import { getWorkspaceSchemaName } from 'src/engine/workspace-datasource/utils/get-workspace-schema-name.util';
 
@@ -40,12 +40,16 @@ describe('access group ids on records (integration)', () => {
   let recordAccessGroupComputationService: RecordAccessGroupComputationService;
   let objectMetadataId: string;
   let jobTitleFieldMetadataId: string;
-  let originalPeople: Pick<PersonRow, 'id' | 'jobTitle'>[];
+  const [parisPersonId, londonPersonId] = [v4(), v4()].sort();
+  const people: Pick<PersonRow, 'id' | 'jobTitle'>[] = [
+    { id: parisPersonId, jobTitle: 'Paris office' },
+    { id: londonPersonId, jobTitle: 'London office' },
+  ];
 
   const readPeople = (): Promise<PersonRow[]> =>
     global.testDataSource.query(
       `SELECT "id", "jobTitle", "_accessGroupIds" AS "accessGroupIds" FROM ${PERSON_TABLE} WHERE "id" = ANY($1) ORDER BY "id"`,
-      [originalPeople.map(({ id }) => id)],
+      [people.map(({ id }) => id)],
     );
 
   const readCompactIds = async ({
@@ -66,7 +70,9 @@ describe('access group ids on records (integration)', () => {
   };
 
   const syncAndRecompute = async () => {
-    await accessGroupSyncService.syncAccessGroups(SEED_APPLE_WORKSPACE_ID);
+    await accessGroupSyncService.syncAccessGroups({
+      workspaceId: SEED_APPLE_WORKSPACE_ID,
+    });
     await recordAccessGroupComputationService.recomputeRecordAccessGroupIdsOfAllObjectRecords(
       {
         workspaceId: SEED_APPLE_WORKSPACE_ID,
@@ -92,23 +98,19 @@ describe('access group ids on records (integration)', () => {
       `SELECT "id" FROM core."fieldMetadata" WHERE "objectMetadataId" = $1 AND "name" = 'jobTitle'`,
       [objectMetadataId],
     );
-    originalPeople = await global.testDataSource.query(
-      `SELECT "id", "jobTitle" FROM ${PERSON_TABLE} ORDER BY "id" LIMIT 2`,
-    );
-
-    await global.testDataSource.query(
-      `UPDATE ${PERSON_TABLE} SET "jobTitle" = CASE "id" WHEN $1 THEN 'Paris office' ELSE 'London office' END WHERE "id" = ANY($2)`,
-      [originalPeople[0].id, originalPeople.map(({ id }) => id)],
-    );
+    for (const person of people) {
+      await createOneOperation({
+        objectMetadataSingularName: 'person',
+        input: person,
+      });
+    }
   });
 
   afterAll(async () => {
-    for (const { id, jobTitle } of originalPeople) {
-      await global.testDataSource.query(
-        `UPDATE ${PERSON_TABLE} SET "jobTitle" = $1 WHERE "id" = $2`,
-        [jobTitle, id],
-      );
-    }
+    await global.testDataSource.query(
+      `DELETE FROM ${PERSON_TABLE} WHERE "id" = ANY($1)`,
+      [people.map(({ id }) => id)],
+    );
 
     await global.testDataSource.query(
       `UPDATE ${PERSON_TABLE} SET "_accessGroupIds" = NULL`,
@@ -119,7 +121,7 @@ describe('access group ids on records (integration)', () => {
   it('should leave records of an object without rules untouched', async () => {
     await global.testDataSource.query(
       `UPDATE ${PERSON_TABLE} SET "_accessGroupIds" = NULL WHERE "id" = ANY($1)`,
-      [originalPeople.map(({ id }) => id)],
+      [people.map(({ id }) => id)],
     );
     await syncAndRecompute();
 
@@ -215,7 +217,7 @@ describe('access group ids on records (integration)', () => {
     }
   });
 
-  it('should recompute the groups of a record when it is created or updated', async () => {
+  it('should recompute the groups of a record when it is created or updated, including by a system write in the lite context', async () => {
     const roleLabel = 'Access group ids on record writes';
     const { data } = await createOneRole({
       expectToFail: false,
@@ -233,6 +235,7 @@ describe('access group ids on records (integration)', () => {
 
     await revokeObjectRecordsPermissions({ roleId, objectMetadataId });
     let createdPersonId: string | undefined;
+    const systemCreatedPersonId = v4();
 
     await upsertRowLevelPermissionRules({
       expectToFail: false,
@@ -260,11 +263,6 @@ describe('access group ids on records (integration)', () => {
           },
         ],
       },
-    });
-    await updateFeatureFlag({
-      featureFlag: FeatureFlagKey.IS_ACCESS_GROUPS_ENABLED,
-      value: true,
-      expectToFail: false,
     });
 
     try {
@@ -306,18 +304,33 @@ describe('access group ids on records (integration)', () => {
       expect(await readCreatedPersonAccessGroupIds()).not.toContain(
         parisCompactId,
       );
-    } finally {
-      if (isDefined(createdPersonId)) {
+
+      const workspaceOrmManager =
+        getAppProviderByClassName<WorkspaceOrmManager>('WorkspaceOrmManager');
+
+      await workspaceOrmManager.executeInWorkspaceContext(
+        () =>
+          workspaceOrmManager.runInWorkspaceTransaction((transactionScope) =>
+            transactionScope
+              .getRepositoryWithoutPermissionChecks('person')
+              .insert({ id: systemCreatedPersonId, jobTitle: 'Paris office' }),
+          ),
+        buildSystemAuthContext(SEED_APPLE_WORKSPACE_ID),
+        { lite: true },
+      );
+
+      const [{ accessGroupIds: systemCreatedPersonAccessGroupIds }] =
         await global.testDataSource.query(
-          `DELETE FROM ${PERSON_TABLE} WHERE "id" = $1`,
-          [createdPersonId],
+          `SELECT "_accessGroupIds" AS "accessGroupIds" FROM ${PERSON_TABLE} WHERE "id" = $1`,
+          [systemCreatedPersonId],
         );
-      }
-      await updateFeatureFlag({
-        featureFlag: FeatureFlagKey.IS_ACCESS_GROUPS_ENABLED,
-        value: false,
-        expectToFail: false,
-      });
+
+      expect(systemCreatedPersonAccessGroupIds).toContain(parisCompactId);
+    } finally {
+      await global.testDataSource.query(
+        `DELETE FROM ${PERSON_TABLE} WHERE "id" = ANY($1)`,
+        [[createdPersonId, systemCreatedPersonId].filter(isDefined)],
+      );
       await deleteOneRole({
         expectToFail: false,
         input: { idToDelete: roleId },

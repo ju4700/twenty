@@ -98,7 +98,13 @@ export { ASSETS_DIR } from './constants/AssetDirectory';
 export { CONNECTION_PROVIDER_SCOPES } from './constants/ConnectionProviderScopes';
 export { DEFAULT_CONNECTION_PROVIDER_SCOPE } from './constants/DefaultConnectionProviderScope';
 export { DEFAULT_SETTINGS_MENU_ITEM_POSITION } from './constants/DefaultSettingsMenuItemPosition';
+export { EMPTY_EVENT_SCHEMA } from './constants/EmptyEventSchema';
 export { EMPTY_YARN_LOCK_CONTENT } from './constants/EmptyYarnLockContent';
+export { EVENT_LIMITS } from './constants/EventLimits';
+export { EVENT_NAME_PATTERN } from './constants/EventNamePattern';
+export { EVENT_OCCURRENCE_ID_PATTERN } from './constants/EventOccurrenceIdPattern';
+export { EVENT_SCHEMA_PROPERTY_TYPES } from './constants/EventSchemaPropertyTypes';
+export { EVENT_SCHEMA_STRING_FORMATS } from './constants/EventSchemaStringFormats';
 export { FRONT_COMPONENT_SHARED_DEPENDENCIES_BUILT_PATH } from './constants/FrontComponentSharedDependenciesBuiltPath';
 export { FRONT_COMPONENT_SHARED_DEPENDENCIES_IMPORT_SPECIFIER } from './constants/FrontComponentSharedDependenciesImportSpecifier';
 export { FRONT_COMPONENT_WIDGET_PAGE_LAYOUT_TYPES } from './constants/FrontComponentWidgetPageLayoutTypes';
@@ -179,8 +185,10 @@ export { getViewSortUniversalIdentifier } from './deterministic-identifier/get-v
 export { getViewUniversalIdentifier } from './deterministic-identifier/get-view-universal-identifier.util';
 export { getWorkflowCommandMenuItemUniversalIdentifier } from './deterministic-identifier/get-workflow-command-menu-item-universal-identifier.util';
 export { getWorkflowVersionUniversalIdentifier } from './deterministic-identifier/get-workflow-version-universal-identifier.util';
+export type { EmitEventInput, EmitEventResult } from './emitEventType';
 export type {
   EnqueueJobOptions,
+  EnqueueJobsLimiter,
   EnqueueJobInput,
   EnqueueJobResult,
   EnqueueJobItem,
@@ -191,6 +199,8 @@ export type {
   JobStatusResult,
 } from './enqueueJobType';
 export { SyncableEntity } from './enums/syncable-entities.enum';
+export type { EventManifest } from './eventManifestType';
+export type { EventOccurrence } from './eventOccurrenceType';
 export type { EventTriggerManifestSettings } from './eventTriggerManifestSettingsType';
 export type { FieldManifestOptions } from './fieldManifestOptionsType';
 export type {
@@ -276,8 +286,8 @@ export type {
   LegacyObjectPermissionManifest,
   LegacyFieldPermissionManifest,
   LegacyRowLevelPermissionPredicateGroupManifest,
-  LegacyRowLevelPermissionPredicateManifest,
   RowLevelPermissionRulePredicateManifest,
+  LegacyRowLevelPermissionPredicateManifest,
   RowLevelPermissionRulePredicateGroupManifest,
   FieldRestrictionsManifest,
   RowLevelRecordsPermissionsManifest,
@@ -333,6 +343,12 @@ export {
 } from './settingsMenuItemManifestType';
 export type { SkillManifest } from './skillManifestType';
 export type { SourceFileManifest } from './sourceFileManifestType';
+export type {
+  StartAppConversationRecipient,
+  StartAppConversationPayload,
+  StartAppConversationResultRecipient,
+  StartAppConversationResult,
+} from './startAppConversationType';
 export type { StoredCustomConnectionProviderConfig } from './storedCustomConnectionProviderConfigType';
 export type { StoredOAuthConnectionProviderConfig } from './storedOAuthConnectionProviderConfigType';
 export type { StoredOAuthDiscoveryConnectionProviderConfig } from './storedOAuthDiscoveryConnectionProviderConfigType';
@@ -354,13 +370,26 @@ export {
   serializeApplicationVariableValue,
   deserializeApplicationVariableValue,
 } from './utils/applicationVariableValueSerialization';
+export type {
+  ApplicationManifestRoleKind,
+  ClassifiedApplicationManifestRoles,
+  ApplicationManifestRoleSources,
+} from './utils/classifyApplicationManifestRoles';
+export { classifyApplicationManifestRoles } from './utils/classifyApplicationManifestRoles';
 export { computeDependencyFileChecksum } from './utils/computeDependencyFileChecksum';
 export { computePackageJsonChecksum } from './utils/computePackageJsonChecksum';
 export type {
   RowLevelPermissionRuleLink,
+  FlattenedRowLevelPermissionPredicateGroupManifest,
+  FlattenedRowLevelPermissionPredicateManifest,
   FlattenedRowLevelPermissionRuleManifests,
 } from './utils/flattenRowLevelPermissionRuleManifests';
 export { flattenRowLevelPermissionRuleManifests } from './utils/flattenRowLevelPermissionRuleManifests';
+export type { ApplicationManifestRoleViolation } from './utils/getApplicationManifestRoleViolations';
+export {
+  getApplicationManifestRoleViolations,
+  formatApplicationManifestRoleViolation,
+} from './utils/getApplicationManifestRoleViolations';
 export { getDeclaredLegacyRoleRecordsPermissionsKeys } from './utils/getDeclaredLegacyRoleRecordsPermissionsKeys';
 export type {
   EffectiveObjectPermissions,
@@ -370,6 +399,9 @@ export {
   ROLE_LEVEL_FLAG_BY_OBJECT_PERMISSION_ACTION,
   getEffectiveObjectPermissionsFromRoleManifest,
 } from './utils/getEffectiveObjectPermissionsFromRoleManifest';
+export { getEventDefinitionErrors } from './utils/getEventDefinitionErrors';
+export { getEventPropertyValuesErrors } from './utils/getEventPropertyValuesErrors';
+export { getEventSchemaRecordProperties } from './utils/getEventSchemaRecordProperties';
 export { getReachableObjectPermissionsFromRoleManifest } from './utils/getReachableObjectPermissionsFromRoleManifest';
 export { getRecordsPermissionsFromRoleManifest } from './utils/getRecordsPermissionsFromRoleManifest';
 export { getRoleManifestGrantsNotCoveredBy } from './utils/getRoleManifestGrantsNotCoveredBy';
@@ -389,10 +421,16 @@ export { isSourceFileManifestList } from './utils/isSourceFileManifestList';
 export { isValidSettingsMenuItemSlug } from './utils/isValidSettingsMenuItemSlug';
 export { isValidUniversalIdentifier } from './utils/isValidUniversalIdentifier';
 export { nestRowLevelPermissionRuleManifests } from './utils/nestRowLevelPermissionRuleManifests';
+export { normalizeConnectionProviderManifest } from './utils/normalizeConnectionProviderManifest';
 export type { LegacyRoleObjectDefaults } from './utils/normalizeLegacyCompliantRoleManifest';
 export { normalizeLegacyCompliantRoleManifest } from './utils/normalizeLegacyCompliantRoleManifest';
+export { normalizeMcpServerManifest } from './utils/normalizeMcpServerManifest';
+export { normalizeMessagingProviderManifest } from './utils/normalizeMessagingProviderManifest';
 export { normalizeNavigationMenuItemManifest } from './utils/normalizeNavigationMenuItemManifest';
-export { resolveObjectPermissionValue } from './utils/resolveObjectPermissionValue';
+export { resolveManifestReferenceUniversalIdentifier } from './utils/resolveManifestReferenceUniversalIdentifier';
+export { withDeprecatedConnectionProviderReferences } from './utils/withDeprecatedConnectionProviderReferences';
+export { withDeprecatedMcpServerReferences } from './utils/withDeprecatedMcpServerReferences';
+export { withDeprecatedMessagingProviderReferences } from './utils/withDeprecatedMessagingProviderReferences';
 export type { ValidationRuleManifest } from './validationRuleManifestType';
 export type {
   ViewManifestFilterValue,

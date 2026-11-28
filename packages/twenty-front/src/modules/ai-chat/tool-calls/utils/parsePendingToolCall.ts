@@ -15,7 +15,6 @@ import { isNonEmptyArray, isPlainObject } from 'twenty-shared/utils';
 
 import { type AiChatPendingToolCall } from '@/ai-chat/tool-calls/types/AiChatPendingToolCall';
 
-// The server validated input against the tool schema, so only each card's needed shape is checked.
 export const parsePendingToolCall = (
   part: ExtendedUIMessagePart,
 ): AiChatPendingToolCall | null => {
@@ -31,6 +30,7 @@ export const parsePendingToolCall = (
 
   const { toolCallId, input } = part;
   const { proposal } = part.output.result;
+  const isPostedByWorkflow = part.output.result.isPostedByWorkflow === true;
 
   switch (getToolName(part)) {
     case ASK_QUESTION_TOOL_NAME:
@@ -72,10 +72,10 @@ export const parsePendingToolCall = (
           toolCallId,
           kind: 'toolCallApproval',
           proposal: proposal as ProposedToolCall,
+          isPostedByWorkflow,
         };
       }
 
-      // the server answers a call recorded without its proposal as a generic one, so the card does too
       return isString(input.toolName) &&
         isString(input.summary) &&
         isPlainObject(input.arguments)
@@ -87,6 +87,7 @@ export const parsePendingToolCall = (
               summary: input.summary,
               arguments: input.arguments,
             }),
+            isPostedByWorkflow,
           }
         : null;
     }

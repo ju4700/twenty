@@ -1,15 +1,14 @@
 import uniqBy from 'lodash.uniqby';
 import { useCallback, useMemo } from 'react';
-import {
-  StandardObjectNameSingular,
-  type RecordGqlFields,
-} from 'twenty-shared/types';
+import { type RecordGqlFields } from 'twenty-shared/types';
 import { isDefined } from 'twenty-shared/utils';
 
-import { useAttachChatThreadToRecord } from '@/ai-chat/threads/hooks/useAttachChatThreadToRecord';
-import { useDetachChatThreadFromRecord } from '@/ai-chat/threads/hooks/useDetachChatThreadFromRecord';
+import { useAttachAiChatThreadToRecord } from '@/ai-chat/threads/hooks/useAttachAiChatThreadToRecord';
+import { useDetachAiChatThreadFromRecord } from '@/ai-chat/threads/hooks/useDetachAiChatThreadFromRecord';
 import { aiChatThreadPermissionsFamilySelector } from '@/ai-chat/threads/states/selectors/aiChatThreadPermissionsFamilySelector';
 import { useListenToObjectRecordOperationBrowserEvent } from '@/browser-event/hooks/useListenToObjectRecordOperationBrowserEvent';
+import { inboxNamesByLegacyNameSelector } from '@/ai-chat/states/selectors/inboxNamesByLegacyNameSelector';
+import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { useObjectMetadataItems } from '@/object-metadata/hooks/useObjectMetadataItems';
 import { generateJunctionRelationGqlFields } from '@/object-record/graphql/record-gql-fields/utils/generateJunctionRelationGqlFields';
 import { useFindOneRecord } from '@/object-record/hooks/useFindOneRecord';
@@ -36,9 +35,12 @@ export const useAiChatThreadRecordTargets = ({
   const isAiChatInboxEnabled = useIsFeatureEnabled(
     FeatureFlagKey.IS_AI_CHAT_INBOX_ENABLED,
   );
+  const inboxNamesByLegacyName = useAtomStateValue(
+    inboxNamesByLegacyNameSelector,
+  );
   const { objectMetadataItems } = useObjectMetadataItems();
   const objectMorphJunctionConfig = useObjectMorphJunctionConfig({
-    objectNameSingular: StandardObjectNameSingular.AgentChatThread,
+    objectNameSingular: inboxNamesByLegacyName.agentChatThread,
   });
   const junctionConfig = isUsableJunctionConfig(objectMorphJunctionConfig)
     ? objectMorphJunctionConfig
@@ -64,19 +66,18 @@ export const useAiChatThreadRecordTargets = ({
     !isAiChatInboxEnabled || !isDefined(junctionConfig);
 
   const { record: thread, refetch } = useFindOneRecord({
-    objectNameSingular: StandardObjectNameSingular.AgentChatThread,
+    objectNameSingular: inboxNamesByLegacyName.agentChatThread,
     objectRecordId: threadId,
     recordGqlFields,
     skip: isThreadQuerySkipped,
   });
 
-  // The chat model links conversations through its own server tool, so links are reread on any write.
   const linksOperationSignature = useMemo(
     () => ({
-      objectNameSingular: StandardObjectNameSingular.AgentChatThreadTarget,
+      objectNameSingular: inboxNamesByLegacyName.agentChatThreadTarget,
       variables: { filter: { threadId: { eq: threadId } } },
     }),
-    [threadId],
+    [inboxNamesByLegacyName.agentChatThreadTarget, threadId],
   );
 
   useListenToEventsForQuery({
@@ -103,7 +104,6 @@ export const useAiChatThreadRecordTargets = ({
     relationValue: junctionRecords,
     junctionConfig: { targetFields: junctionConfig?.targetFields ?? [] },
   });
-  // A chat can hold several links to the same record
   const targetRecords = uniqBy(
     junctionTargetRecords,
     ({ record, objectNameSingular }) => `${objectNameSingular}-${record.id}`,
@@ -113,8 +113,8 @@ export const useAiChatThreadRecordTargets = ({
     aiChatThreadPermissionsFamilySelector,
     threadId,
   );
-  const { attachChatThreadToRecord } = useAttachChatThreadToRecord();
-  const { detachChatThreadFromRecord } = useDetachChatThreadFromRecord();
+  const { attachChatThreadToRecord } = useAttachAiChatThreadToRecord();
+  const { detachChatThreadFromRecord } = useDetachAiChatThreadFromRecord();
   const { openJunctionRelationPicker } = useOpenJunctionRelationPicker();
 
   const openRecordPicker = () => {

@@ -6,10 +6,10 @@ import { aiChatThreadViewVisitFamilyState } from '@/ai-chat/states/view/aiChatTh
 import { aiChatThreadRecordFamilySelector } from '@/ai-chat/threads/states/selectors/aiChatThreadRecordFamilySelector';
 import { isAiChatMessageOwn } from '@/ai-chat/messages/utils/isAiChatMessageOwn';
 import { isSilentAiChatMessage } from '@/ai-chat/messages/utils/isSilentAiChatMessage';
+import { isToolsOnlyAiChatMessage } from '@/ai-chat/messages/utils/isToolsOnlyAiChatMessage';
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { createAtomFamilySelector } from '@/ui/utilities/state/jotai/utils/createAtomFamilySelector';
 
-// A senderless user message predates multiplayer chats, when every user message was the owner's
 export const aiChatFirstUnreadMessageIdFamilySelector =
   createAtomFamilySelector<string | null, string>({
     key: 'aiChatFirstUnreadMessageIdFamilySelector',
@@ -43,7 +43,8 @@ export const aiChatFirstUnreadMessageIdFamilySelector =
 
           if (
             message.role === AGENT_MESSAGE_ROLE.SYSTEM ||
-            !isDefined(createdAt)
+            !isDefined(createdAt) ||
+            isToolsOnlyAiChatMessage(message)
           ) {
             return false;
           }

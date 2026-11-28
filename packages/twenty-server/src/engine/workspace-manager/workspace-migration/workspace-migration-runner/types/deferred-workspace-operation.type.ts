@@ -13,13 +13,19 @@ type DeferredWorkspaceOperationPayloadByName = {
     objectComputes: {
       objectMetadataId: string;
       accessGroupIdChanges?: {
-        addedCompactIds: number[];
+        addedGroupHashes: string[];
         removedCompactIds: number[];
       };
       plannedRecordCount: number;
       computedRecordCount: number;
+      afterRecordId?: string;
       isComputed: boolean;
     }[];
+  };
+  compute_storedFormulaFields: {
+    objectMetadataId: string;
+    formulaFieldMetadataIds: string[];
+    afterRecordId?: string | null;
   };
 };
 

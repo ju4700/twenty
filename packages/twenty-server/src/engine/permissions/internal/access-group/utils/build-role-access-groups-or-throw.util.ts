@@ -33,14 +33,12 @@ export const buildRoleAccessGroupsOrThrow = ({
   operationTypes = ALL_OPERATION_TYPES,
   workspaceMembers,
   flatFieldMetadataMaps,
-  isRelationHopEnabled,
 }: {
   objectMetadataId: string;
   objectRecordsPermissions: ObjectRecordsPermissions | undefined;
   operationTypes?: ObjectRecordsOperationType[];
   workspaceMembers: RlsWorkspaceMember[];
   flatFieldMetadataMaps: FlatEntityMaps<OrmFlatFieldMetadata>;
-  isRelationHopEnabled: boolean;
 }): AccessGroupWithoutCompactId[] => {
   if (!isDefined(objectRecordsPermissions)) {
     return [];
@@ -70,15 +68,13 @@ export const buildRoleAccessGroupsOrThrow = ({
       objectMetadataId,
       objectUnreadableFieldIds: unreadableFieldIdsOfObject,
       rowLevelPermissionRule: null,
-      isRelationHopEnabled,
     });
 
     return {
       type: 'ALL_RECORDS',
       groupHash: computeAccessGroupHash({
-        type: 'ALL_RECORDS',
         ruleShapeHash,
-        splitValue: null,
+        accessGroupSplitValue: { type: 'ALL_RECORDS' },
       }),
       objectMetadataId,
       ruleShapeHash,
@@ -94,7 +90,6 @@ export const buildRoleAccessGroupsOrThrow = ({
         objectMetadataId,
         objectUnreadableFieldIds: unreadableFieldIdsOfObject,
         rowLevelPermissionRule,
-        isRelationHopEnabled,
       });
     const groupShape = { objectMetadataId, ruleShapeHash, unreadableFieldIds };
 
@@ -103,9 +98,8 @@ export const buildRoleAccessGroupsOrThrow = ({
         ...groupShape,
         type: 'RLS_LITERAL_VALUE',
         groupHash: computeAccessGroupHash({
-          type: 'RLS_LITERAL_VALUE',
           ruleShapeHash,
-          splitValue: value,
+          accessGroupSplitValue: { type: 'RLS_LITERAL_VALUE', value },
         }),
         value,
       }));
@@ -123,9 +117,8 @@ export const buildRoleAccessGroupsOrThrow = ({
           ...groupShape,
           type: 'RLS_RULE',
           groupHash: computeAccessGroupHash({
-            type: 'RLS_RULE',
             ruleShapeHash,
-            splitValue: null,
+            accessGroupSplitValue: { type: 'RLS_RULE' },
           }),
         },
       ];
@@ -140,9 +133,11 @@ export const buildRoleAccessGroupsOrThrow = ({
         ...groupShape,
         type: 'RLS_MEMBER_VALUE' as const,
         groupHash: computeAccessGroupHash({
-          type: 'RLS_MEMBER_VALUE',
           ruleShapeHash,
-          splitValue: memberFieldValues,
+          accessGroupSplitValue: {
+            type: 'RLS_MEMBER_VALUE',
+            memberFieldValues,
+          },
         }),
         memberFieldValues,
       })),

@@ -1,5 +1,7 @@
 import { useContinueAiChatPageInSidePanel } from '@/ai-chat/hooks/useContinueAiChatPageInSidePanel';
 import { useExecuteTasksOnAnyLocationChange } from '@/app/hooks/useExecuteTasksOnAnyLocationChange';
+import { useOpenWorkspaceSetupChatInSidePanel } from '@/onboarding/hooks/useOpenWorkspaceSetupChatInSidePanel';
+import { useRefreshShownInboxThreadList } from '@/inbox/hooks/useRefreshShownInboxThreadList';
 import { useWorkspaceRouteObjects } from '@/app/routing/components/WorkspaceRouteObjectsProvider';
 import { isAppEffectRedirectEnabledState } from '@/auth/states/isAppEffectRedirectEnabledState';
 import { useReturnToPath } from '@/auth/hooks/useReturnToPath';
@@ -103,6 +105,8 @@ export const PageChangeEffect = () => {
 
   const { closeSidePanelMenu } = useSidePanelMenu();
   const { continueAiChatPageInSidePanel } = useContinueAiChatPageInSidePanel();
+  const { openWorkspaceSetupChatInSidePanel } =
+    useOpenWorkspaceSetupChatInSidePanel();
   const { removePageFromSidePanelHistory } = useSidePanelHistory();
 
   const { saveReturnToPath, getReturnToPath, clearReturnToPath } =
@@ -116,16 +120,24 @@ export const PageChangeEffect = () => {
 
   const { openNewRecordTitleCell } = useOpenNewRecordTitleCell();
 
+  const { refreshShownInboxThreadList } = useRefreshShownInboxThreadList();
+
   useEffect(() => {
     if (!previousLocation || previousLocation !== location.pathname) {
-      const isAiChatPageContinuedInSidePanel =
+      const isAskAiOpenedInSidePanel =
         !hasRoutedSidePanelTarget &&
-        continueAiChatPageInSidePanel({
+        (continueAiChatPageInSidePanel({
           previousPathname: previousLocation,
           location,
-        });
+        }) ||
+          (isWorkspaceLocationAvailableOnSurface(
+            workspaceRouteObjects,
+            'main',
+            location,
+          ) &&
+            openWorkspaceSetupChatInSidePanel(location)));
 
-      if (!hasRoutedSidePanelTarget && !isAiChatPageContinuedInSidePanel) {
+      if (!hasRoutedSidePanelTarget && !isAskAiOpenedInSidePanel) {
         const currentPage = store.get(sidePanelPageInfoSelector.atom).page;
         const shouldKeepSidePanelOpen =
           currentPage === SidePanelPages.AskAI ||
@@ -165,6 +177,8 @@ export const PageChangeEffect = () => {
     closeSidePanelMenu,
     removePageFromSidePanelHistory,
     continueAiChatPageInSidePanel,
+    workspaceRouteObjects,
+    openWorkspaceSetupChatInSidePanel,
   ]);
 
   useEffect(() => {
@@ -202,6 +216,10 @@ export const PageChangeEffect = () => {
   ]);
 
   useEffect(() => {
+    if (location.pathname === previousLocation) {
+      return;
+    }
+
     const isLeavingRecordIndexPage = !!matchPath(
       AppPath.RecordIndexPage,
       previousLocation,
@@ -218,10 +236,6 @@ export const PageChangeEffect = () => {
         deactivateBoardCard();
         unfocusBoardCard();
       }
-    }
-
-    if (location.pathname === previousLocation) {
-      return;
     }
 
     switch (true) {
@@ -277,6 +291,8 @@ export const PageChangeEffect = () => {
         if (!isEnteringInbox) {
           break;
         }
+
+        refreshShownInboxThreadList();
 
         resetFocusStackToFocusItem({
           focusStackItem: {
@@ -451,6 +467,7 @@ export const PageChangeEffect = () => {
     resetFocusStackToRecordIndex,
     resetFocusStackToFocusItem,
     openNewRecordTitleCell,
+    refreshShownInboxThreadList,
     store,
   ]);
 

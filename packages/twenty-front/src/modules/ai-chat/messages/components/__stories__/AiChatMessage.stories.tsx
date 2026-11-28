@@ -10,7 +10,6 @@ import { Suspense, useEffect } from 'react';
 import { graphql, HttpResponse } from 'msw';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import {
-  AgentChatThreadConversationType,
   DEFAULT_AI_CHAT_ASSISTANT_PROFILE,
   type AiChatAssistantProfile,
   type ExtendedUIMessage,
@@ -19,7 +18,7 @@ import { ComponentDecorator } from 'twenty-ui/testing';
 import { isDefined } from 'twenty-shared/utils';
 
 import { AiChatMessage } from '@/ai-chat/messages/components/AiChatMessage';
-import { AI_CHAT_MESSAGE_LIST_GAP } from '@/ai-chat/messages/constants/AiChatMessageListGap';
+import { CHAT_MESSAGE_LIST_GAP } from '@/chat/constants/ChatMessageListGap';
 import { currentWorkspaceMemberState } from '@/auth/states/currentWorkspaceMemberState';
 import { currentWorkspaceMembersState } from '@/auth/states/currentWorkspaceMembersState';
 import { currentWorkspaceState } from '@/auth/states/currentWorkspaceState';
@@ -43,7 +42,6 @@ import { type AiChatFileUIPart } from '@/ai-chat/types/AiChatFileUIPart';
 import { setAiChatThreadPermissions } from '@/ai-chat/threads/testing/setAiChatThreadPermissions';
 import { metadataStoreState } from '@/metadata-store/states/metadataStoreState';
 import { aiChatThreadDisplayedMessagesFamilyState } from '@/ai-chat/states/display/aiChatThreadDisplayedMessagesFamilyState';
-import { recordStoreFamilyState } from '@/object-record/record-store/states/recordStoreFamilyState';
 import { ScrollWrapper } from '@/ui/utilities/scroll/components/ScrollWrapper';
 import { jotaiStore } from '@/ui/utilities/state/jotai/jotaiStore';
 import { isAttachmentPreviewEnabledState } from '@/client-config/states/isAttachmentPreviewEnabledState';
@@ -70,7 +68,7 @@ const StyledConversationContainer = styled.div`
 const StyledMessageListContainer = styled.div`
   display: flex;
   flex-direction: column;
-  gap: ${AI_CHAT_MESSAGE_LIST_GAP};
+  gap: ${CHAT_MESSAGE_LIST_GAP};
   max-width: 700px;
   padding: 24px;
 `;
@@ -290,6 +288,31 @@ const mockThinkingStepsDone: ExtendedUIMessage = {
   },
 };
 
+const mockToolsOnlyTurn: ExtendedUIMessage = {
+  id: 'msg-tools-only',
+  role: 'assistant',
+  parts: [
+    {
+      type: 'reasoning',
+      text: 'The member asked for Acme, so I will create the company.',
+      state: 'done',
+    },
+    {
+      type: 'tool-create_company',
+      toolCallId: 'tool-create-company-done',
+      input: { name: 'Acme' },
+      output: { success: true },
+      state: 'output-available',
+    },
+  ],
+  metadata: {
+    createdAt: MOCKED_DATE,
+    startedAt: '2026-01-01T10:00:00.000Z',
+    finishedAt: '2026-01-01T10:00:09.000Z',
+    isBuiltInAssistant: true,
+  },
+};
+
 const mockAnsweredForm: ExtendedUIMessage = {
   id: 'msg-answered-form',
   role: 'assistant',
@@ -311,6 +334,77 @@ const mockAnsweredForm: ExtendedUIMessage = {
             callDate: '2026-09-29',
             summary: 'Pipeline import first, SSO the week after.',
           },
+        },
+      },
+      state: 'output-available',
+    },
+  ],
+  metadata: {
+    createdAt: MOCKED_DATE,
+  },
+};
+
+const ONBOARDING_OWNER_QUESTION = {
+  question: 'Who should own the Linear onboarding?',
+  options: [
+    { label: 'Jony', description: 'Designs the rollout with their team' },
+    { label: 'Phil', description: 'Runs the technical setup' },
+  ],
+};
+
+const mockAnsweredQuestion: ExtendedUIMessage = {
+  id: 'msg-answered-question',
+  role: 'assistant',
+  parts: [
+    {
+      type: 'tool-ask_question',
+      toolCallId: 'tool-ask-question',
+      input: ONBOARDING_OWNER_QUESTION,
+      output: {
+        success: true,
+        result: {
+          question: ONBOARDING_OWNER_QUESTION,
+          status: 'answered',
+          answer: { selectedOptionIndices: [1] },
+        },
+      },
+      state: 'output-available',
+    },
+  ],
+  metadata: {
+    createdAt: MOCKED_DATE,
+  },
+};
+
+const ONBOARDING_WEBHOOK_PROPOSAL = {
+  toolName: 'http_request',
+  toolLabel: 'HTTP Request',
+  summary: 'Tell the onboarding tool that Linear signed',
+  template: 'generic' as const,
+  arguments: {
+    url: 'https://hooks.example.com/onboarding',
+    method: 'POST',
+  },
+};
+
+const mockApprovedToolCall: ExtendedUIMessage = {
+  id: 'msg-approved-tool-call',
+  role: 'assistant',
+  parts: [
+    {
+      type: 'tool-propose_tool_call',
+      toolCallId: 'tool-propose-tool-call',
+      input: {
+        toolName: ONBOARDING_WEBHOOK_PROPOSAL.toolName,
+        arguments: ONBOARDING_WEBHOOK_PROPOSAL.arguments,
+        summary: ONBOARDING_WEBHOOK_PROPOSAL.summary,
+      },
+      output: {
+        success: true,
+        result: {
+          status: 'approved',
+          proposal: ONBOARDING_WEBHOOK_PROPOSAL,
+          output: { status: 202 },
         },
       },
       state: 'output-available',
@@ -492,6 +586,8 @@ const allMockMessages = [
   mockThinkingStepsStreaming,
   mockThinkingStepsDone,
   mockAnsweredForm,
+  mockAnsweredQuestion,
+  mockApprovedToolCall,
   mockTeammateMessage,
   mockFormerMemberMessage,
   mockUnknownSenderMessage,
@@ -824,6 +920,91 @@ export const ThinkingStepsDoneExpanded: Story = {
 
 export const AnsweredForm: Story = {
   render: () => <AiChatMessage messageId={mockAnsweredForm.id} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await expect(
+      await canvas.findByRole('button', { name: 'Request form' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    await expect(canvas.queryByText('Summary')).not.toBeInTheDocument();
+  },
+};
+
+export const AnsweredFormExpanded: Story = {
+  render: () => <AiChatMessage messageId={mockAnsweredForm.id} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Request form' }),
+    );
+
+    await expect(await canvas.findByText('Summary')).toBeVisible();
+    await expect(
+      await canvas.findByText('Pipeline import first, SSO the week after.'),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole('button', { name: 'Submit' }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const AnsweredQuestionExpanded: Story = {
+  render: () => <AiChatMessage messageId={mockAnsweredQuestion.id} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const row = await canvas.findByRole('button', {
+      name: 'Who should own the Linear onboarding?',
+    });
+
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(row);
+
+    await expect(await canvas.findByText('Jony')).toBeVisible();
+    await expect(canvas.getByLabelText('Selected')).toBeVisible();
+  },
+};
+
+export const ApprovedToolCallExpanded: Story = {
+  render: () => <AiChatMessage messageId={mockApprovedToolCall.id} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const row = await canvas.findByRole('button', {
+      name: 'Tell the onboarding tool that Linear signed',
+    });
+
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(row);
+
+    await expect(await canvas.findByText('HTTP Request')).toBeVisible();
+    await expect(
+      canvas.queryByRole('button', { name: 'Approve' }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ToolsOnlyTurn: Story = {
+  parameters: {
+    isInboxEnabled: true,
+    messages: [mockUserMessage, mockToolsOnlyTurn],
+  },
+  render: () => (
+    <StyledConversationContainer>
+      <AiChatMessage messageId={mockUserMessage.id} />
+      <AiChatMessage messageId={mockToolsOnlyTurn.id} />
+    </StyledConversationContainer>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+
+    await expect(
+      await canvas.findByRole('button', { name: /worked for 9s/i }),
+    ).toBeVisible();
+    await expect(canvas.queryByText('Ada')).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole('separator', { name: 'New' }),
+    ).not.toBeInTheDocument();
+  },
 };
 
 export const MultiplayerConversation: Story = {
@@ -852,36 +1033,12 @@ export const MultiplayerConversation: Story = {
     const selectedReaction = canvas.getByRole('button', { name: '👍 by You' });
     await expect(selectedReaction).toBeVisible();
     selectedReaction.focus();
-    await userEvent.tab({ shift: true });
-    await userEvent.tab({ shift: true });
+    await userEvent.tab();
     const addReactionButton = canvas.getAllByRole('button', {
       name: 'Add reaction',
     })[1];
     await expect(addReactionButton).toHaveFocus();
     await waitFor(() => expect(addReactionButton).toBeVisible());
-
-    const threadId = CONVERSATION_STORY_THREAD_ID;
-    const threadRecordAtom = recordStoreFamilyState.atomFamily(threadId);
-    const previousThread = jotaiStore.get(threadRecordAtom);
-
-    try {
-      jotaiStore.set(threadRecordAtom, {
-        ...previousThread,
-        id: threadId,
-        __typename: 'AgentChatThread',
-        conversationType: AgentChatThreadConversationType.DIRECT_MESSAGE,
-      });
-      await waitFor(() =>
-        expect(
-          canvas.queryByRole('button', { name: 'Add reaction' }),
-        ).not.toBeInTheDocument(),
-      );
-      await expect(
-        canvas.queryByRole('button', { name: '👍 by You' }),
-      ).not.toBeInTheDocument();
-    } finally {
-      jotaiStore.set(threadRecordAtom, previousThread);
-    }
   },
 };
 
@@ -985,8 +1142,13 @@ export const GroupedMessages: Story = {
       secondQuickRow.getBoundingClientRect().top -
         firstQuickRow.getBoundingClientRect().bottom,
     ).toBe(2);
-    await expect(canvas.getAllByRole('time')).toHaveLength(4);
+    await expect(canvas.getAllByRole('time')).toHaveLength(6);
     await expect(within(lastQuickRow).getByRole('time')).toBeVisible();
+    await expect(
+      within(getMessageRow('It moved to my pipeline last week')).getByRole(
+        'time',
+      ),
+    ).toBeVisible();
     await expect(lastQuickRow.getBoundingClientRect().height).toBe(
       secondQuickRow.getBoundingClientRect().height,
     );
@@ -1008,6 +1170,9 @@ export const GroupedMessages: Story = {
     await waitFor(() => expect(copyButton).toBeVisible());
     await expect(copyButton.getBoundingClientRect().right).toBeLessThanOrEqual(
       canvas.getByText('Who owns it now?').getBoundingClientRect().left,
+    );
+    await expect(copyButton.getBoundingClientRect().top).toBeLessThan(
+      secondQuickRow.getBoundingClientRect().top,
     );
   },
 };

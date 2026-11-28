@@ -1,4 +1,3 @@
-import { type ChatReferenceMatch } from 'twenty-shared/ai';
 import { AiChatTestInstance } from '@/ai-chat/testing/AiChatTestInstance';
 import { i18n } from '@lingui/core';
 import { I18nProvider } from '@lingui/react';
@@ -6,12 +5,6 @@ import { render, screen } from '@testing-library/react';
 import { type ToolUIPart } from 'ai';
 
 import { AiChatToolCallApprovalStatusRenderer } from '@/ai-chat/tool-calls/components/AiChatToolCallApprovalStatusRenderer';
-
-jest.mock('@/ai-chat/message-content/components/ChatReferenceChip', () => ({
-  ChatReferenceChip: ({ reference }: { reference: ChatReferenceMatch }) => (
-    <span data-testid="chat-reference-chip">{reference.displayName}</span>
-  ),
-}));
 
 const renderStatus = (toolPart: Partial<ToolUIPart>) =>
   render(
@@ -59,7 +52,7 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
     expect(screen.getByText('Registry unavailable')).toBeInTheDocument();
   });
 
-  it('reads an approved call from its result', () => {
+  it('names an approved call by its summary', () => {
     renderStatus({
       state: 'output-available',
       input: { toolName: 'send_email', arguments: {}, summary: 'Follow up' },
@@ -78,33 +71,36 @@ describe('AiChatToolCallApprovalStatusRenderer', () => {
       },
     });
 
-    expect(screen.getByText('Approved')).toBeInTheDocument();
     expect(screen.getByText('Follow up')).toBeInTheDocument();
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument();
   });
 
-  it('renders record references in the summary as chips', () => {
-    const summary =
-      'Rename [[record:task:3aa53376-dbbc-4fb1-8cd6-5f7d8e916496:dede]]';
-
-    renderStatus({
-      state: 'output-available',
-      input: { toolName: 'update_one_task', arguments: {}, summary },
-      output: {
-        success: true,
-        result: {
-          status: 'approved',
-          proposal: {
-            toolName: 'update_one_task',
-            toolLabel: 'Update Task',
-            summary,
-            arguments: {},
-            template: 'recordUpdate',
+  it.each([undefined, 'Wait for the signed quote'])(
+    'names a rejected call by its summary (feedback: %s)',
+    (feedback) => {
+      renderStatus({
+        state: 'output-available',
+        input: { toolName: 'update_record', arguments: {}, summary: 'Move' },
+        output: {
+          success: true,
+          result: {
+            status: 'rejected',
+            feedback,
+            proposal: {
+              toolName: 'update_record',
+              toolLabel: 'Update Record',
+              summary: 'Move the Acme renewal to won',
+              arguments: {},
+              template: 'generic',
+            },
           },
         },
-      },
-    });
+      });
 
-    expect(screen.getByTestId('chat-reference-chip')).toHaveTextContent('dede');
-    expect(screen.queryByText(/\[\[record:/)).not.toBeInTheDocument();
-  });
+      expect(screen.getByText('Rejected')).toBeInTheDocument();
+      expect(
+        screen.getByText('Move the Acme renewal to won'),
+      ).toBeInTheDocument();
+    },
+  );
 });

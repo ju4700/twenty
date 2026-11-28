@@ -5,21 +5,24 @@ import { Injectable } from '@nestjs/common';
 import { isNonEmptyArray } from 'twenty-shared/utils';
 
 import { CacheLockService } from 'src/engine/core-modules/cache-lock/cache-lock.service';
+import { ACCESS_GROUP_COUNT_BUCKET_BOUNDARIES } from 'src/engine/core-modules/metrics/constants/access-group-count-bucket-boundaries.constant';
+import { ACCESS_GROUP_SYNC_DURATION_MS_BUCKET_BOUNDARIES } from 'src/engine/core-modules/metrics/constants/access-group-sync-duration-ms-bucket-boundaries.constant';
+import { MetricsService } from 'src/engine/core-modules/metrics/metrics.service';
+import { MetricsKeys } from 'src/engine/core-modules/metrics/types/metrics-keys.type';
 import {
   ACCESS_GROUP_SYNC_LOCK_OPTIONS,
   buildAccessGroupSyncLockKey,
 } from 'src/engine/permissions/internal/access-group/constants/access-group-sync-lock.constant';
+import { ACCESS_GROUP_TYPES } from 'src/engine/permissions/internal/access-group/constants/access-group-types.constant';
+import { type AccessGroupWithoutCompactId } from 'src/engine/permissions/internal/access-group/types/access-group-without-compact-id.type';
 import { AccessGroupPropagationPlanService } from 'src/engine/permissions/internal/access-group/services/access-group-propagation-plan.service';
 import { AccessGroupRepository } from 'src/engine/permissions/internal/record-permission-repository/repositories/access-group.repository';
+import { type SyncAccessGroupsJobData } from 'src/engine/permissions/internal/access-group/types/sync-access-groups-job-data.type';
+import { buildAccessGroupComputePlanSteps } from 'src/engine/permissions/internal/access-group/utils/build-access-group-compute-plan-steps.util';
 import { buildWorkspaceAccessGroups } from 'src/engine/permissions/internal/access-group/utils/build-workspace-access-groups.util';
 import { WorkspaceCacheService } from 'src/engine/workspace-cache/services/workspace-cache.service';
 
-import { findFlatEntityByIdInFlatEntityMapsOrThrow } from 'src/engine/metadata-modules/flat-entity/utils/find-flat-entity-by-id-in-flat-entity-maps-or-throw.util';
 import { RecordAccessGroupMetadataMapsService } from 'src/engine/permissions/internal/access-group/services/record-access-group-metadata-maps.service';
-import { type AccessGroup } from 'src/engine/permissions/internal/access-group/types/access-group.type';
-import { isObjectUsingRecordAccessGroups } from 'src/engine/permissions/internal/access-group/utils/is-object-using-record-access-groups.util';
-import { findAccessGroupValueLookups } from 'src/engine/permissions/internal/access-group/value-lookup/utils/find-access-group-value-lookups.util';
-import { isAccessGroupSyncIncremental } from 'src/engine/permissions/internal/access-group/value-lookup/utils/is-access-group-sync-incremental.util';
 
 @Injectable()
 export class AccessGroupSyncService {
@@ -29,28 +32,41 @@ export class AccessGroupSyncService {
     private readonly accessGroupRepository: AccessGroupRepository,
     private readonly recordAccessGroupMetadataMapsService: RecordAccessGroupMetadataMapsService,
     private readonly accessGroupPropagationPlanService: AccessGroupPropagationPlanService,
+    private readonly metricsService: MetricsService,
   ) {}
 
-  async syncAccessGroups(workspaceId: string): Promise<void> {
+  async syncAccessGroups({
+    workspaceId,
+    isRelatedRecordPathChanged = false,
+  }: SyncAccessGroupsJobData): Promise<void> {
     await this.cacheLockService.withLock(
-      () => this.syncAccessGroupsWithLock(workspaceId),
+      () =>
+        this.syncAccessGroupsWithLock({
+          workspaceId,
+          isRelatedRecordPathChanged,
+        }),
       buildAccessGroupSyncLockKey(workspaceId),
       ACCESS_GROUP_SYNC_LOCK_OPTIONS,
     );
   }
 
-  private async syncAccessGroupsWithLock(workspaceId: string): Promise<void> {
-    await this.workspaceCacheService.evictWorkspaceFromLocalCache(workspaceId);
+  private async syncAccessGroupsWithLock({
+    workspaceId,
+    isRelatedRecordPathChanged,
+  }: Required<SyncAccessGroupsJobData>): Promise<void> {
+    const syncStart = performance.now();
+
+    await this.workspaceCacheService.markWorkspaceLocalCacheStale(workspaceId);
 
     const workspaceCache = await this.workspaceCacheService.getOrRecompute(
       workspaceId,
       [
-        'featureFlagsMap',
         'rolesPermissions',
         'flatObjectMetadataMaps',
         'flatFieldMetadataMaps',
         'userWorkspaceRoleMap',
         'flatWorkspaceMemberMaps',
+        'rlsWorkspaceMemberRelationValueMaps',
       ],
     );
     const { accessGroups: newAccessGroups, hasFailures } =
@@ -76,47 +92,25 @@ export class AccessGroupSyncService {
 
     const metadataMaps =
       await this.recordAccessGroupMetadataMapsService.find(workspaceId);
-    const changedAccessGroups = [
-      ...accessGroupsToInsert,
-      ...staleAccessGroups,
-    ].filter(({ objectMetadataId }) =>
-      isObjectUsingRecordAccessGroups({ ...metadataMaps, objectMetadataId }),
-    );
-    const changedObjectMetadataIds = [
-      ...new Set(
-        changedAccessGroups.map(({ objectMetadataId }) => objectMetadataId),
-      ),
-    ];
-    const incrementalObjectMetadataIds = changedObjectMetadataIds.filter(
-      (objectMetadataId) =>
-        isAccessGroupSyncIncremental({
-          changedAccessGroups: changedAccessGroups.filter(
-            (accessGroup) => accessGroup.objectMetadataId === objectMetadataId,
-          ),
-          accessGroupValueLookups: findAccessGroupValueLookups({
-            flatObjectMetadata: findFlatEntityByIdInFlatEntityMapsOrThrow({
-              flatEntityId: objectMetadataId,
-              flatEntityMaps: metadataMaps.flatObjectMetadataMaps,
-            }),
-            metadataMaps,
-          }),
-        }),
-    );
-    const fullRecomputeObjectMetadataIds = changedObjectMetadataIds.filter(
-      (objectMetadataId) =>
-        !incrementalObjectMetadataIds.includes(objectMetadataId),
-    );
 
-    await this.accessGroupPropagationPlanService.planAndApplyComputes({
+    await this.accessGroupPropagationPlanService.persistPlanSteps({
       workspaceId,
-      objectMetadataIds: fullRecomputeObjectMetadataIds,
+      steps: buildAccessGroupComputePlanSteps({
+        accessGroupsToInsert,
+        staleAccessGroups,
+        relatedRecordPathTargetObjectMetadataIds: isRelatedRecordPathChanged
+          ? metadataMaps.resolvedRelatedRecordPaths.map(
+              ({ targetObjectMetadataId }) => targetObjectMetadataId,
+            )
+          : [],
+        metadataMaps,
+      }),
     });
 
-    const insertedAccessGroups =
-      await this.accessGroupRepository.insertAccessGroups({
-        workspaceId,
-        newAccessGroups: accessGroupsToInsert,
-      });
+    await this.accessGroupRepository.insertAccessGroups({
+      workspaceId,
+      newAccessGroups: accessGroupsToInsert,
+    });
 
     if (isNonEmptyArray(staleAccessGroups)) {
       await this.accessGroupRepository.deleteAccessGroups({
@@ -125,24 +119,66 @@ export class AccessGroupSyncService {
       });
     }
 
-    for (const objectMetadataId of incrementalObjectMetadataIds) {
-      const findCompactIdsOfObject = (
-        accessGroups: Pick<AccessGroup, 'compactId' | 'objectMetadataId'>[],
-      ) =>
-        accessGroups
-          .filter(
-            (accessGroup) => accessGroup.objectMetadataId === objectMetadataId,
-          )
-          .map(({ compactId }) => compactId);
+    this.recordSyncMetrics({
+      durationMs: performance.now() - syncStart,
+      accessGroupCount: newAccessGroups.length,
+      accessGroupsToInsert,
+      deletedAccessGroupCount: staleAccessGroups.length,
+      hasFailures,
+    });
+  }
 
-      await this.accessGroupPropagationPlanService.planAndApplyAccessGroupIdChanges(
-        {
-          workspaceId,
-          objectMetadataId,
-          addedCompactIds: findCompactIdsOfObject(insertedAccessGroups),
-          removedCompactIds: findCompactIdsOfObject(staleAccessGroups),
-        },
-      );
+  private recordSyncMetrics({
+    durationMs,
+    accessGroupCount,
+    accessGroupsToInsert,
+    deletedAccessGroupCount,
+    hasFailures,
+  }: {
+    durationMs: number;
+    accessGroupCount: number;
+    accessGroupsToInsert: AccessGroupWithoutCompactId[];
+    deletedAccessGroupCount: number;
+    hasFailures: boolean;
+  }): void {
+    this.metricsService.recordHistogram({
+      key: MetricsKeys.AccessGroupSyncDurationMs,
+      value: durationMs,
+      unit: 'ms',
+      bucketBoundaries: ACCESS_GROUP_SYNC_DURATION_MS_BUCKET_BOUNDARIES,
+    });
+    this.metricsService.recordHistogram({
+      key: MetricsKeys.AccessGroupSyncAccessGroupCount,
+      value: accessGroupCount,
+      bucketBoundaries: ACCESS_GROUP_COUNT_BUCKET_BOUNDARIES,
+    });
+
+    for (const type of ACCESS_GROUP_TYPES) {
+      const insertedCount = accessGroupsToInsert.filter(
+        (accessGroup) => accessGroup.type === type,
+      ).length;
+
+      if (insertedCount > 0) {
+        this.metricsService.incrementCounterBy({
+          key: MetricsKeys.AccessGroupSyncAccessGroupsInserted,
+          amount: insertedCount,
+          attributes: { type },
+        });
+      }
+    }
+
+    if (deletedAccessGroupCount > 0) {
+      this.metricsService.incrementCounterBy({
+        key: MetricsKeys.AccessGroupSyncAccessGroupsDeleted,
+        amount: deletedAccessGroupCount,
+      });
+    }
+
+    if (hasFailures) {
+      this.metricsService.incrementCounterBy({
+        key: MetricsKeys.AccessGroupSyncBuildFailed,
+        amount: 1,
+      });
     }
   }
 }
